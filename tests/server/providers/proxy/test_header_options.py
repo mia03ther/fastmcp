@@ -154,3 +154,68 @@ def test_proxy_copies_keep_independent_forwarding_options():
     )
     assert configured_only._transport_options.forward_incoming_headers is False
     assert Client(transport)._transport_options is None
+
+
+async def test_proxy_with_auth_does_not_forward_client_token_to_backend():
+    """A proxy that authenticates its clients must not pass their token upstream.
+
+    The MCP spec (2026-07-28, access-token privilege restriction) says a
+    server "MUST NOT pass through the token it received from the MCP client".
+    """
+    from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
+
+    backend = FastMCP("Backend")
+
+    @backend.tool
+    def headers() -> dict[str, str]:
+        return get_http_headers(include_all=True)
+
+    async with run_server_async(backend) as url:
+        auth = StaticTokenVerifier(
+            tokens={"proxy-token": {"client_id": "c", "scopes": []}}
+        )
+        proxy = create_proxy(url, auth=auth)
+        async with run_server_async(proxy) as proxy_url:
+            transport = StreamableHttpTransport(
+                proxy_url,
+                headers={
+                    "authorization": "Bearer proxy-token",
+                    "x-caller": "inbound",
+                },
+            )
+            async with Client(transport, mode="legacy") as client:
+                result = await client.call_tool("headers", {})
+
+    # The proxy's own token never reaches the backend, but other caller
+    # headers still forward.
+    assert "authorization" not in result.data
+    assert result.data["x-caller"] == "inbound"
+
+
+async def test_proxy_with_auth_still_uses_configured_backend_auth():
+    """With an authenticated proxy, backend-configured auth still wins."""
+    from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
+
+    backend = FastMCP("Backend")
+
+    @backend.tool
+    def headers() -> dict[str, str]:
+        return get_http_headers(include_all=True)
+
+    async with run_server_async(backend) as url:
+        auth = StaticTokenVerifier(
+            tokens={"proxy-token": {"client_id": "c", "scopes": []}}
+        )
+        target = StreamableHttpTransport(
+            url, headers={"Authorization": "Bearer backend"}
+        )
+        proxy = create_proxy(ProxyClient[ClientTransport](target), auth=auth)
+        async with run_server_async(proxy) as proxy_url:
+            transport = StreamableHttpTransport(
+                proxy_url,
+                headers={"authorization": "Bearer proxy-token"},
+            )
+            async with Client(transport, mode="legacy") as client:
+                result = await client.call_tool("headers", {})
+
+    assert result.data["authorization"] == "Bearer backend"
