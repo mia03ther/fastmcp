@@ -1,4 +1,5 @@
 import contextlib
+import copy
 from collections.abc import AsyncGenerator
 from typing import TYPE_CHECKING, Any
 
@@ -132,6 +133,32 @@ class MCPConfigTransport(ClientTransport):
         if len(self.config.mcpServers) == 1:
             return self.transport.get_session_id()
         return None
+
+    def __copy__(self) -> "MCPConfigTransport":
+        """Copy for `Client.new()`: the clone gets its own inner transport(s).
+
+        A single-server config delegates `get_session_id()` to its inner
+        transport, so sharing it would leak the session id across clones
+        exactly like sharing a bare HTTP transport (#7094). Multi-server
+        configs get a fresh request-state security key and an empty backend
+        list (rebuilt on the next connection).
+        """
+        cls = self.__class__
+        new = cls.__new__(cls)
+        new.__dict__.update(self.__dict__)
+        new._active_sessions = 0
+        new._resolved_legacy_only = False
+        new._transports = []
+        if len(self.config.mcpServers) == 1:
+            new.transport = copy.copy(self.transport)
+            new._transports = [new.transport]
+        else:
+            from mcp.server.request_state import (
+                RequestStateSecurity as _RequestStateSecurity,
+            )
+
+            new._request_state_security = _RequestStateSecurity.ephemeral()
+        return new
 
     @contextlib.asynccontextmanager
     async def connect_session(

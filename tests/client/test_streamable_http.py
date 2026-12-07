@@ -45,6 +45,11 @@ def create_test_server() -> FastMCP:
         return a + b
 
     @server.tool
+    def session_id(ctx: Context) -> str:
+        """Return this connection's server-side session id."""
+        return ctx.session_id
+
+    @server.tool
     async def sleep(seconds: float) -> str:
         """Sleep for a given number of seconds."""
         await asyncio.sleep(seconds)
@@ -190,6 +195,26 @@ async def test_session_id_callback(streamable_http_server: ASGIServer):
     async with Client(transport=transport, mode="legacy"):
         session_id = transport.get_session_id()
         assert session_id is not None
+
+
+async def test_client_new_clone_reports_own_session_id(
+    streamable_http_server: ASGIServer,
+):
+    """Client.new() clones report their own session id, not the last responder's.
+
+    Regression test for #7094: the clone used to share the original's
+    transport object, so both clients reported whichever session received
+    a response last.
+    """
+    a = streamable_http_server.client(mode="legacy")
+    b = a.new()
+    assert b.transport is not a.transport
+    async with a, b:
+        a_server_id = (await a.call_tool("session_id")).data
+        b_server_id = (await b.call_tool("session_id")).data
+        assert a_server_id != b_server_id
+        assert a.transport.get_session_id() == a_server_id
+        assert b.transport.get_session_id() == b_server_id
 
 
 @pytest.mark.parametrize("streamable_http_server", [True, False], indirect=True)

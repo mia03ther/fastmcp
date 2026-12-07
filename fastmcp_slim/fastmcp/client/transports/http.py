@@ -245,6 +245,20 @@ class StreamableHttpTransport(ClientTransport):
     def get_session_id(self) -> str | None:
         return self._session_id
 
+    def __copy__(self) -> StreamableHttpTransport:
+        """Copy the transport config without sharing per-session state.
+
+        `Client.new()` clones get their own transport so the captured
+        `mcp-session-id` is per-client: sharing the transport made every
+        clone report whichever session received a response last (#7094).
+        Config (url, headers, auth, factories) stays shared.
+        """
+        cls = self.__class__
+        new = cls.__new__(cls)
+        new.__dict__.update(self.__dict__)
+        new._session_id = None
+        return new
+
     async def close(self):
         # Reset the captured session id
         self._session_id = None

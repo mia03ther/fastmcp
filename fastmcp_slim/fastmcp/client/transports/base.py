@@ -221,6 +221,17 @@ class ClientTransport(abc.ABC):
         """Get the session ID for this transport, if available."""
         return None
 
+    def __copy__(self) -> "ClientTransport":
+        """Copy the transport for a `Client.new()` clone.
+
+        Transports are shared by default: most of them manage a shared
+        resource (a stdio subprocess, an in-memory server) or hold no
+        per-session state. Transports that do carry per-session state
+        (e.g. the streamable-HTTP session id) override this to return an
+        independent copy, so clones don't report each other's state.
+        """
+        return self
+
     def _set_auth(self, auth: httpx2.Auth | Literal["oauth"] | str | None):
         if auth is not None:
             raise ValueError("This transport does not support auth")

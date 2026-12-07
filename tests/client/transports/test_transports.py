@@ -1,4 +1,5 @@
 import contextlib
+import copy
 import ssl
 from collections.abc import AsyncGenerator
 from ssl import VerifyMode
@@ -32,6 +33,31 @@ class TestClientTransport:
 
     def test_default_session_id_is_none(self):
         assert BasicTransport().get_session_id() is None
+
+    def test_copy_shares_transport_by_default(self):
+        """Transports without per-session state stay shared on copy."""
+        transport = BasicTransport()
+        assert copy.copy(transport) is transport
+
+    def test_copy_of_streamable_http_transport_resets_session_id(self):
+        """A copied HTTP transport starts with no session id (#7094)."""
+        transport = StreamableHttpTransport("http://localhost:8000/mcp")
+        transport._session_id = "some-session"
+        copied = copy.copy(transport)
+        assert copied is not transport
+        assert copied.url == transport.url
+        assert copied.get_session_id() is None
+        assert transport.get_session_id() == "some-session"
+
+    def test_copy_of_config_transport_copies_inner_transport(self):
+        """A copied single-server config transport gets its own inner transport (#7094)."""
+        transport = MCPConfigTransport(
+            {"mcpServers": {"s": {"url": "http://localhost:8000/mcp"}}}
+        )
+        copied = copy.copy(transport)
+        assert copied is not transport
+        assert copied.transport is not transport.transport
+        assert copied.transport.url == transport.transport.url
 
     def test_client_rejects_auth_for_transports_without_auth_support(self):
         with pytest.raises(ValueError, match="does not support auth"):

@@ -861,9 +861,11 @@ class Client(
     def new(self) -> Client[ClientTransportT]:
         """Create a new client instance with the same configuration but fresh session state.
 
-        This creates a new client with the same transport, handlers, and configuration,
+        This creates a new client with the same handlers and configuration,
         but with no active session. Useful for creating independent sessions that don't
-        share state with the original client.
+        share state with the original client. The clone gets its own copy of the
+        transport, so per-session transport state (e.g. the streamable-HTTP
+        session id) is not shared with the original client.
 
         Returns:
             A new Client instance with the same configuration but disconnected state.
@@ -877,6 +879,13 @@ class Client(
             ```
         """
         new_client = copy.copy(self)
+
+        # Give the clone its own transport so per-session transport state is
+        # not shared: transports that carry such state (streamable HTTP's
+        # session id) return an independent copy, while transports managing
+        # a shared resource (stdio subprocess, in-memory server) keep
+        # sharing. See ClientTransport.__copy__.
+        new_client.transport = copy.copy(self.transport)
 
         # Always reset session state so cloned clients start disconnected and do not
         # share lifecycle state with the original instance.
